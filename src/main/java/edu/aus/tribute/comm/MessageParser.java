@@ -19,6 +19,11 @@ import edu.aus.tribute.events.StationTagEvent;
  *   T,uid    tag tapped on station  (stations)
  * </pre>
  * Returns null for anything it doesn't recognise, so radio noise is ignored.
+ *
+ * Over USB the firmware's debug echo arrives too: protocol lines it sent are
+ * echoed as "-> T,04A2B91C", so that prefix is stripped. Other debug text
+ * ("RC522 version: 0x92", "<- S,90") is ignored because a message must be a
+ * single letter, optionally followed by a comma and a value.
  */
 public class MessageParser {
 
@@ -27,8 +32,11 @@ public class MessageParser {
             return null;
         }
         String line = rawLine.trim();
-        if (line.isEmpty()) {
-            return null;
+        if (line.startsWith("->")) {
+            line = line.substring(2).trim();   // firmware debug echo over USB
+        }
+        if (line.isEmpty() || (line.length() > 1 && line.charAt(1) != ',')) {
+            return null;                       // not "X" or "X,value": debug text or noise
         }
         char type = Character.toUpperCase(line.charAt(0));
         String value = line.length() > 2 && line.charAt(1) == ',' ? line.substring(2).trim() : "";

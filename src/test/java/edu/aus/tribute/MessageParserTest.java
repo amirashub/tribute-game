@@ -41,4 +41,14 @@ class MessageParserTest {
         assertNull(parser.parse(NodeId.POD1, "T,GUN01"));    // armbands use M, not T
         assertNull(parser.parse(NodeId.CORNUCOPIA, "M,GUN01"));
     }
+
+    @Test
+    void readsFirmwareDebugEchoOverUsb() {
+        StationTagEvent tag = (StationTagEvent) parser.parse(NodeId.CAVE, "-> T,04A2B91C");
+        assertEquals("04A2B91C", tag.uid());
+        assertTrue(parser.parse(NodeId.POD1, "-> F") instanceof ShotFiredEvent);
+        assertNull(parser.parse(NodeId.CORNUCOPIA, "RC522 version: 0x92"));  // not a ready message
+        assertNull(parser.parse(NodeId.POD1, "Firing test"));                // not a shot
+        assertNull(parser.parse(NodeId.CORNUCOPIA, "<- S,90"));              // echo of a command we sent
+    }
 }
