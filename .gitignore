@@ -1,0 +1,11 @@
+target/
+bin/
+.settings/
+.classpath
+.project
+logs/
+*.class
+.DS_Store
+
+# Eclipse workspace data (this folder is also the workspace)
+.metadata/

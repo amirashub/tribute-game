@@ -1,0 +1,7 @@
+package edu.aus.tribute.events;
+
+/** Observer interface: anything that wants to react to game events. */
+@FunctionalInterface
+public interface GameEventListener {
+    void onEvent(GameEvent event);
+}
