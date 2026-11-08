@@ -1,0 +1,145 @@
+@startuml tribute-class-diagram-simple
+title Tribute - class diagram
+
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+skinparam nodesep 35
+skinparam ranksep 45
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+  ArrowColor #555555
+}
+hide empty members
+
+' ---------- hardware link ----------
+interface NodeLink {
+  +send(node, line)
+}
+class XBeeLink {
+  +start()
+}
+class MessageParser {
+  +parse(node, line) : GameEvent
+}
+
+' ---------- events (Observer) ----------
+class EventBus <<Observer>> {
+  +subscribe(listener)
+  +publish(event)
+}
+abstract class GameEvent
+
+' ---------- core ----------
+class GameController {
+  +onEvent(event)
+  +transitionTo(state)
+  +damage(tribute, amount)
+}
+interface GameState <<State>> {
+  +handle(controller, event)
+}
+class LobbyState
+class BloodbathState
+class SurvivalState
+class GameOverState
+
+' ---------- players and weapons ----------
+class Tribute {
+  -hp : int
+  -alive : boolean
+}
+class Weapon {
+  -tagUid : String
+  -ammo : int
+}
+interface WeaponBehavior <<Strategy>> {
+  +damage() : int
+}
+class GunBehavior
+class BowBehavior
+class KnifeBehavior
+class AxeBehavior
+class WeaponRegistry <<Simple Factory>> {
+  +createBehavior(type)
+  +find(uid) : Weapon
+}
+
+' ---------- rules ----------
+class CombatService
+class CornucopiaService
+interface AmmoRoll <<Strategy>> {
+  +roll(random) : int
+}
+class UniformRoll
+class WeightedRoll
+class StationServices <<Cave, River>>
+
+' ---------- hazards ----------
+class HazardDirector
+interface HazardStrategy <<Strategy>> {
+  +secondsUntilNext(controller) : int
+}
+class RandomHazards
+class EscalatingHazards
+interface Hazard {
+  +onStart(controller)
+}
+class MuttationAttack
+class PoisonFog
+class CornucopiaLockdown
+
+' ---------- timing and output ----------
+class GameClock
+class NodeCommander {
+  +sound(s)
+  +led(pod, colour)
+}
+class Dashboard
+
+' ---------- relationships ----------
+NodeLink <|.. XBeeLink
+NodeLink --> MessageParser : lines
+MessageParser ..> GameEvent : creates
+MessageParser --> EventBus : publish
+GameClock --> EventBus : timer events
+Dashboard --> EventBus : button events
+EventBus --> GameController : notifies
+
+GameController o-- "1" GameState : current
+GameState <|.. LobbyState
+GameState <|.. BloodbathState
+GameState <|.. SurvivalState
+GameState <|.. GameOverState
+
+GameController *-- "2" Tribute
+Tribute o-- "0..2" Weapon
+Weapon o-- WeaponBehavior
+WeaponBehavior <|.. GunBehavior
+WeaponBehavior <|.. BowBehavior
+WeaponBehavior <|.. KnifeBehavior
+WeaponBehavior <|.. AxeBehavior
+WeaponRegistry ..> Weapon : creates
+
+GameController *-- CombatService
+GameController *-- CornucopiaService
+CornucopiaService o-- AmmoRoll
+AmmoRoll <|.. UniformRoll
+AmmoRoll <|.. WeightedRoll
+GameController *-- StationServices
+GameController *-- HazardDirector
+HazardDirector o-- Hazard
+HazardDirector o-- HazardStrategy : pacing
+HazardStrategy <|.. RandomHazards
+HazardStrategy <|.. EscalatingHazards
+Hazard <|.. MuttationAttack
+Hazard <|.. PoisonFog
+Hazard <|.. CornucopiaLockdown
+
+GameController --> NodeCommander : commands
+NodeCommander --> NodeLink
+GameController ..> Dashboard : snapshots
+@enduml

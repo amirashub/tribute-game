@@ -1,0 +1,353 @@
+@startuml tribute-class-diagram
+title Tribute - Java game controller: class diagram
+
+
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam linetype ortho
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+  ArrowColor #555555
+}
+skinparam package {
+  BackgroundColor #F7F7F7
+  BorderColor #999999
+  FontStyle bold
+}
+hide empty members
+left to right direction
+
+' ======================= comm =======================
+package "comm" {
+  interface NodeLink {
+    +setReceiver(LineReceiver)
+    +start()
+    +send(NodeId, String)
+    +stop()
+  }
+  class SimulatedLink {
+    +inject(NodeId, String)
+    +addOutgoingListener(...)
+  }
+  class UsbLink {
+    -portName : String
+    -node : NodeId
+    -readLoop()
+    +listPorts()
+  }
+  class CompositeLink {
+    -routes : Map<NodeId, NodeLink>
+    +route(NodeId, NodeLink)
+  }
+  class XBeeLink <<planned>>
+  class MessageParser {
+    +parse(NodeId, String) : GameEvent
+  }
+  enum NodeId {
+    POD1
+    POD2
+    CORNUCOPIA
+    CAVE
+    RIVER
+    +podNumber() : int
+  }
+}
+
+' ======================= events =======================
+package "events  <<Observer>>" as events {
+  class EventBus {
+    -listeners : List<GameEventListener>
+    -executor : ExecutorService
+    +subscribe(GameEventListener)
+    +publish(GameEvent)
+  }
+  interface GameEventListener {
+    +onEvent(GameEvent)
+  }
+  abstract class GameEvent {
+    -source : NodeId
+  }
+  class ArmbandTagEvent {
+    -uid : String
+  }
+  class StationTagEvent {
+    -uid : String
+  }
+  class ShotFiredEvent
+  class HitEvent {
+    -shooterNumber : int
+  }
+  class NodeReadyEvent
+  class "TimerEvents.*" as TimerEvents {
+    StartMatch, Reset, ClockTick,
+    BloodbathOver, Refresh, TimeUp,
+    HazardWarning/Start/End
+  }
+}
+
+' ======================= state =======================
+package "state  <<State>>" as statepkg {
+  class GameController {
+    -state : GameState
+    -tributes : Map<NodeId, Tribute>
+    +onEvent(GameEvent)
+    +transitionTo(GameState)
+    +beginMatch()
+    +damage(Tribute, int, Tribute, String)
+    +timeUp()
+    +refreshArmband(Tribute)
+    +snapshot() : MatchSnapshot
+  }
+  interface GameState {
+    +enter(GameController)
+    +handle(GameController, GameEvent)
+    +exit(GameController)
+  }
+  class LobbyState
+  abstract class ActiveMatchState {
+    #handleMore(GameController, GameEvent)
+    -onStationTap(...)
+  }
+  class BloodbathState
+  class SurvivalState
+  class GameOverState {
+    -result : String
+  }
+  class MatchSnapshot <<record>>
+}
+
+' ======================= model =======================
+package "model" {
+  class Tribute {
+    -hp : int
+    -alive : boolean
+    -rangedImmuneUntil : long
+    -lastShotAt : long
+    -reloadedThisRound : boolean
+    +isRangedImmune(long) : boolean
+    +ammo() : int
+  }
+  class Weapon {
+    -tagUid : String
+    -owner : Tribute
+    -ammo : int
+    -lastUsedAt : long
+  }
+  class MatchConfig {
+    +load() : MatchConfig
+    +hitWindowMs() : int
+    +weaponStat(...) : int
+  }
+  enum WeaponKind {
+    RANGED
+    MELEE
+  }
+}
+
+' ======================= weapons =======================
+package "weapons  <<Strategy, Factory>>" as weaponspkg {
+  interface WeaponBehavior {
+    +kind() : WeaponKind
+    +damage() : int
+    +startingAmmo() : int
+    +cooldownMs() : int
+  }
+  class GunBehavior
+  class BowBehavior
+  class KnifeBehavior
+  class AxeBehavior
+  class WeaponRegistry {
+    +load(MatchConfig) : WeaponRegistry
+    +createBehavior(String) : WeaponBehavior
+    +find(String) : Weapon
+    +ownedBy(Tribute) : List<Weapon>
+  }
+}
+
+' ======================= ammo =======================
+package "ammo  <<Strategy>>" as ammopkg {
+  interface AmmoRoll {
+    +roll(Random) : int
+  }
+  class UniformRoll
+  class WeightedRoll
+}
+
+' ======================= services =======================
+package "services" {
+  class ArmoryService {
+    +onArmbandTap(Tribute, String)
+    +pickUp(Tribute, Weapon)
+    +dropAll(Tribute)
+  }
+  class CombatService {
+    +onShotFired(Tribute)
+    +onHit(Tribute, int)
+    +onMelee(Tribute, Weapon, Tribute)
+  }
+  class CornucopiaService {
+    +onTap(Tribute, Weapon)
+    +refresh()
+  }
+  class CaveService {
+    +onTap(Tribute)
+  }
+  class HealingService {
+    +onTap(Tribute)
+  }
+  interface Scheduler {
+    +startMatchTimers(MatchConfig)
+    +after(long, GameEvent)
+    +cancelAll()
+  }
+  class GameClock {
+    -executor : ScheduledExecutorService
+  }
+}
+
+' ======================= hazards =======================
+package "hazards  <<Strategy>>" as hazardspkg {
+  class HazardDirector {
+    +scheduleNext()
+    +onWarning(Hazard)
+    +onStart(Hazard)
+    +onEnd(Hazard)
+  }
+  interface Hazard {
+    +durationSeconds(MatchConfig) : int
+    +onStart(GameController)
+    +onEnd(GameController)
+  }
+  class MuttationAttack
+  class PoisonFog
+  class CornucopiaLockdown
+  interface HazardStrategy {
+    +secondsUntilNext(GameController) : int
+    +pick(List<Hazard>, Random) : Hazard
+  }
+  class RandomHazards
+  class EscalatingHazards
+}
+
+' ======================= output =======================
+package "output" {
+  class NodeCommander {
+    +ammo(NodeId, int)
+    +led(NodeId, Led)
+    +feedback(NodeId, Feedback)
+    +lockTrigger(NodeId, boolean)
+    +fog(NodeId, boolean)
+    +needle(int)
+    +sound(Sound)
+  }
+  class MatchLogger
+  enum Led
+  enum Feedback
+  enum Sound
+}
+
+' ======================= ui / app =======================
+package "ui" {
+  class Dashboard {
+    +show(MatchSnapshot)
+  }
+  class SimulatorWindow
+}
+package "app" {
+  class TributeApp {
+    +main(String[])
+  }
+}
+
+' ======================= relationships =======================
+' --- comm
+NodeLink <|.. SimulatedLink
+NodeLink <|.. UsbLink
+NodeLink <|.. CompositeLink
+NodeLink <|.. XBeeLink
+CompositeLink o-- "1..*" NodeLink : routes to
+MessageParser ..> GameEvent
+
+' --- events (Observer)
+EventBus o-- "*" GameEventListener : notifies
+GameEventListener <|.. GameController
+GameEventListener <|.. MatchLogger
+GameEvent <|-- ArmbandTagEvent
+GameEvent <|-- StationTagEvent
+GameEvent <|-- ShotFiredEvent
+GameEvent <|-- HitEvent
+GameEvent <|-- NodeReadyEvent
+GameEvent <|-- TimerEvents
+
+' --- state (State)
+GameController o-- "1" GameState : current
+GameState <|.. LobbyState
+GameState <|.. ActiveMatchState
+GameState <|.. GameOverState
+ActiveMatchState <|-- BloodbathState
+ActiveMatchState <|-- SurvivalState
+GameController ..> MatchSnapshot
+
+' --- model
+GameController *-- "2" Tribute
+Tribute o-- "0..2" Weapon : ranged / melee
+Weapon o-- "1" WeaponBehavior
+WeaponBehavior ..> WeaponKind
+
+' --- weapons (Strategy + Factory)
+WeaponBehavior <|.. GunBehavior
+WeaponBehavior <|.. BowBehavior
+WeaponBehavior <|.. KnifeBehavior
+WeaponBehavior <|.. AxeBehavior
+WeaponRegistry o-- "*" Weapon
+WeaponRegistry ..> WeaponBehavior : creates
+
+' --- controller collaborators
+GameController *-- ArmoryService
+GameController *-- CombatService
+GameController *-- CornucopiaService
+GameController *-- CaveService
+GameController *-- HealingService
+GameController *-- HazardDirector
+GameController o-- WeaponRegistry
+GameController o-- NodeCommander
+GameController o-- Scheduler
+GameController o-- MatchConfig
+
+' --- ammo (Strategy)
+CornucopiaService o-- AmmoRoll
+AmmoRoll <|.. UniformRoll
+AmmoRoll <|.. WeightedRoll
+
+' --- hazards (Strategy)
+HazardDirector o-- "1" HazardStrategy
+HazardDirector o-- "3" Hazard
+Hazard <|.. MuttationAttack
+Hazard <|.. PoisonFog
+Hazard <|.. CornucopiaLockdown
+HazardStrategy <|.. RandomHazards
+HazardStrategy <|.. EscalatingHazards
+
+' --- timers
+Scheduler <|.. GameClock
+GameClock --> EventBus
+
+' --- output
+NodeCommander --> NodeLink
+NodeCommander ..> Led
+NodeCommander ..> Feedback
+NodeCommander ..> Sound
+
+' --- ui / app
+Dashboard ..> MatchSnapshot
+Dashboard --> EventBus
+SimulatorWindow --> SimulatedLink
+TributeApp ..> GameController
+
+@enduml
