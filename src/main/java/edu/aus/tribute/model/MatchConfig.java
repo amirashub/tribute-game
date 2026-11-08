@@ -62,6 +62,11 @@ public class MatchConfig {
     }
 
     // ---- named settings, with defaults ----
+    public String getString(String key, String defaultValue) {
+        String v = props.getProperty(key);
+        return v == null || v.isBlank() ? defaultValue : v.trim();
+    }
+
     public int startHp()                { return getInt("player.hp", 100); }
     public int matchSeconds()           { return getInt("match.seconds", 600); }
     public int bloodbathSeconds()       { return getInt("match.bloodbath.seconds", 30); }
@@ -80,6 +85,8 @@ public class MatchConfig {
     public int muttationDamage()        { return getInt("hazard.muttation.damage", 20); }
     public int fogDamage()              { return getInt("hazard.fog.damage", 15); }
     public int fogSeconds()             { return getInt("hazard.fog.seconds", 60); }
+    public String pcSoundMode()         { return getString("pc.sound", "room"); }
+    public int pcSoundVolume()          { return getInt("pc.sound.volume", 80); }
     public int lockdownSeconds()        { return getInt("hazard.lockdown.seconds", 60); }
 
     /** Per-weapon numbers, e.g. weaponStat("gun", "damage", 15). */
