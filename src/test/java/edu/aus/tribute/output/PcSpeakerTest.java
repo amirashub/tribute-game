@@ -49,4 +49,16 @@ class PcSpeakerTest {
         assertEquals(List.of("CORNUCOPIA Z,2"), lines);
         assertEquals(List.of(Sound.CANNON), heard);
     }
+
+    @Test
+    void writesAPlayableWavFileForAfplay() throws Exception {
+        byte[] pcm = PcSpeaker.toBytes(PcSpeaker.render(Sound.GRANTED), 0.8);
+        java.io.File f = java.io.File.createTempFile("granted", ".wav");
+        f.deleteOnExit();
+        PcSpeaker.writeWav(pcm, f);
+        javax.sound.sampled.AudioInputStream in = javax.sound.sampled.AudioSystem.getAudioInputStream(f);
+        assertEquals(44100f, in.getFormat().getSampleRate());
+        assertEquals(pcm.length / 2, in.getFrameLength());
+        in.close();
+    }
 }

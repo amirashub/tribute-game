@@ -4,7 +4,9 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.SourceDataLine;
+import javax.sound.sampled.AudioFileFormat;
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.util.EnumMap;
@@ -32,6 +34,9 @@ import java.util.function.Consumer;
  * real sound effect instead, put a WAV file named after the sound
  * (hazard.wav, cannon.wav, refresh.wav, granted.wav, denied.wav) in a
  * "sounds" folder next to the program; it is used automatically.
+ *
+ * On macOS sounds are played with the system's "afplay" command (Java Sound
+ * crashes there when Intel Java runs on an Apple-silicon Mac).
  *
  * Playback runs on its own thread ("pc-audio"), so a 2-second siren never
  * holds up the game-logic thread. Sounds queue up in order.
@@ -81,7 +86,8 @@ public class PcSpeaker implements Consumer<Sound> {
     }
 
     public void shutdown() {
-        player.shutdownNow();
+        player.execute(this::closeLine);
+        player.shutdown();
     }
 
     /** --sound-test: plays every sound once, in order, then returns. */
@@ -93,6 +99,7 @@ public class PcSpeaker implements Consumer<Sound> {
                 pause(500);
             });
         }
+        player.execute(this::closeLine);
         player.shutdown();
         player.awaitTermination(1, java.util.concurrent.TimeUnit.MINUTES);
     }
@@ -106,14 +113,26 @@ public class PcSpeaker implements Consumer<Sound> {
     }
 
     // ================= playback =================
+    //
+    // On macOS we do NOT use Java Sound. An Intel (x86_64) Java running on an
+    // Apple-silicon Mac through Rosetta crashes the whole JVM inside Apple's
+    // audio converter the moment a line is opened. Instead each sound is
+    // written once to a temporary WAV file and played with "afplay", the
+    // player built into macOS. Other systems use one Java Sound line that is
+    // opened once and kept open.
+
+    static final boolean MAC = System.getProperty("os.name", "").toLowerCase().contains("mac");
+
+    private SourceDataLine line;                                   // only touched on the pc-audio thread
+    private final Map<Sound, File> wavFiles = new EnumMap<>(Sound.class);
 
     private void play(Sound sound) {
         try {
-            File wav = new File(soundFolder, sound.name().toLowerCase() + ".wav");
-            if (wav.isFile()) {
-                playWav(wav);
+            byte[] pcm = cache.computeIfAbsent(sound, this::load);
+            if (MAC) {
+                playWithAfplay(sound, pcm);
             } else {
-                playPcm(cache.computeIfAbsent(sound, s -> toBytes(render(s), volume)));
+                playWithJavaSound(pcm);
             }
         } catch (Exception e) {
             // No sound card (e.g. a headless test machine): warn once, then stay quiet.
@@ -122,29 +141,60 @@ public class PcSpeaker implements Consumer<Sound> {
         }
     }
 
-    private void playPcm(byte[] pcm) throws Exception {
-        try (SourceDataLine line = AudioSystem.getSourceDataLine(FORMAT)) {
-            line.open(FORMAT);
-            line.start();
-            line.write(pcm, 0, pcm.length);
-            line.drain();
+    private void playWithAfplay(Sound sound, byte[] pcm) throws Exception {
+        File wav = wavFiles.get(sound);
+        if (wav == null) {
+            wav = File.createTempFile("tribute-" + sound.name().toLowerCase() + "-", ".wav");
+            wav.deleteOnExit();
+            writeWav(pcm, wav);
+            wavFiles.put(sound, wav);
+        }
+        Process p = new ProcessBuilder("afplay", wav.getAbsolutePath())
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .start();
+        if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroy();
         }
     }
 
-    private void playWav(File file) throws Exception {
-        try (InputStream raw = new BufferedInputStream(new java.io.FileInputStream(file));
-             AudioInputStream in = AudioSystem.getAudioInputStream(raw)) {
-            AudioFormat format = in.getFormat();
-            try (SourceDataLine line = AudioSystem.getSourceDataLine(format)) {
-                line.open(format);
-                line.start();
-                byte[] buffer = new byte[4096];
-                int n;
-                while ((n = in.read(buffer)) > 0) {
-                    line.write(buffer, 0, n);
-                }
-                line.drain();
+    /** Saves 16-bit mono PCM as a .wav file (no audio device involved). */
+    static void writeWav(byte[] pcm, File out) throws Exception {
+        try (AudioInputStream in = new AudioInputStream(new ByteArrayInputStream(pcm), FORMAT, pcm.length / 2)) {
+            AudioSystem.write(in, AudioFileFormat.Type.WAVE, out);
+        }
+    }
+
+    private void playWithJavaSound(byte[] pcm) throws Exception {
+        if (line == null) {
+            line = AudioSystem.getSourceDataLine(FORMAT);
+            line.open(FORMAT, (int) (RATE * 2));   // 1 s buffer (16-bit mono)
+            line.start();
+        }
+        line.write(pcm, 0, pcm.length);
+        line.drain();
+    }
+
+    /** The sound's PCM: a WAV from the sounds folder if there is one, else synthesised. */
+    private byte[] load(Sound sound) {
+        File wav = new File(soundFolder, sound.name().toLowerCase() + ".wav");
+        if (wav.isFile()) {
+            try (InputStream raw = new BufferedInputStream(new java.io.FileInputStream(wav));
+                 AudioInputStream in = AudioSystem.getAudioInputStream(raw);
+                 AudioInputStream converted = AudioSystem.getAudioInputStream(FORMAT, in)) {
+                return converted.readAllBytes();
+            } catch (Exception e) {
+                System.err.println("Could not use " + wav + " (" + e.getMessage() + "), using the built-in sound");
             }
+        }
+        return toBytes(render(sound), volume);
+    }
+
+    /** Closes the audio line when the program exits. */
+    private void closeLine() {
+        if (line != null) {
+            line.close();
+            line = null;
         }
     }
 
