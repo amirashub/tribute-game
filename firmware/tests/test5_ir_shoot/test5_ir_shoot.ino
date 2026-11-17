@@ -13,6 +13,9 @@
  *   NPN collector -> IR LED short leg (-)
  *   IR LED long leg (+) -> 47 ohm resistor -> LilyPad +
  *
+ * No button wired? Press the LilyPad's own RESET button: the sketch fires
+ * one shot every time it starts, so each RESET press = one shot.
+ *
  * Press the button: it fires one coded shot, exactly like the game:
  * NEC protocol, address 0x5A, command 1 (= "shot from POD1").
  * No button? Type f in the Serial Monitor and press Send.
@@ -39,7 +42,9 @@ void setup() {
   Serial.begin(9600);
   pinMode(PIN_TRIGGER, INPUT_PULLUP);   // button pulls the pin LOW when pressed
   IrSender.begin(3);                    // IR LED on pin 3
-  Serial.println(F("IR shooter ready: press the trigger (or send f)"));
+  Serial.println(F("IR shooter ready: press the trigger, RESET, or send f"));
+  delay(500);   // let the IR LED and receiver settle
+  fire();       // one shot at every start-up, so RESET works as a trigger
 }
 
 void loop() {

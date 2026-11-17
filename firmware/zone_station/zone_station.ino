@@ -5,8 +5,8 @@
  *  Board : LilyPad Arduino, powered at 5V (power bank or 5V supply), because
  *          the RFID reader needs 4.5-5.5V.
  *  RFID  : Parallax 125 kHz RFID Card Reader (Serial, #28140).
- *  Radio : XBee Series 1 (802.15.4) in transparent mode on the hardware
- *          serial pins (RX/TX). The sketch sets its address (CAVE = MY 2,
+ *  Radio : XBee Series 1 (802.15.4) in transparent mode, on SoftwareSerial
+ *          pins 10/11 exactly as in Lab 8. The sketch sets its address (CAVE = MY 2,
  *          RIVER = MY 3) and destination (the PC) at every boot.
  *
  *  One sketch for both stations. Before uploading, set STATION_NAME
@@ -27,14 +27,13 @@
  *  Java -> Node :  G,1 / G,0          Poison fog on / off (LED blinks)
  *                  P                  ping; node answers with R,<STATION_NAME>
  *
- *  Testing without the XBee: take the XBee off, plug in the FTDI, open the
- *  Serial Monitor at 9600 baud with "Newline". You see exactly what Java
- *  would receive, and you can type the commands above.
- *  (The first ~5 s after reset the sketch tries to set up the XBee and
- *  prints "+++"; that is expected when no XBee is plugged in.)
+ *  Debugging: keep the FTDI plugged in and open the Serial Monitor at
+ *  2400 baud. It shows every line sent to Java ("-> T,...") and every
+ *  command received ("<- G,1").
  *
- *  IMPORTANT: unplug the XBee before uploading. It shares the RX/TX pins
- *  with the FTDI, and the FTDI's 5V would also reach it.
+ *  IMPORTANT: the reader's SOUT wire goes to the RX pin, which the FTDI also
+ *  uses for uploading. Disconnect that one wire while uploading, then put
+ *  it back. (The XBee can stay connected, as in the labs.)
  *
  *  Libraries: SoftwareSerial (built in)
  * ============================================================================
@@ -56,13 +55,11 @@ const char* XBEE_PAN_ID = "1170";   // group 70's lab network ID
 // ----------------------------------------------------------------------------
 // Pin map
 // ----------------------------------------------------------------------------
-//  D0 (RX)  <- XBee DOUT
-//  D1 (TX)  -> XBee DIN (through a 1k/2k divider if the XBee board has no
-//              level shifting: the LilyPad runs at 5V here, the XBee at 3.3V)
-const uint8_t PIN_RFID_SOUT   = 2;   // reader SOUT  -> D2 (2400 baud serial in)
+// Reader SOUT -> RX (D0, the RXI pin on the FTDI header), 2400 baud
+const uint8_t PIN_XBEE_RX     = 10;  // XBee TX / DOUT -> D10  (as in Lab 8)
+const uint8_t PIN_XBEE_TX     = 11;  // D11 -> XBee RX / DIN   (as in Lab 8)
 const uint8_t PIN_RFID_ENABLE = 3;   // D3 -> reader /ENABLE (LOW = reading)
 const uint8_t PIN_LED         = 6;   // station LED (LilyPad LED has its resistor built in)
-const uint8_t PIN_UNUSED_TX   = 7;   // SoftwareSerial needs a TX pin; leave D7 unconnected
 
 // ----------------------------------------------------------------------------
 // Tunable settings
@@ -71,13 +68,13 @@ const unsigned long SAME_TAG_COOLDOWN_MS = 2000;   // ignore re-taps of the same
 const unsigned long READER_PAUSE_MS      = 300;    // reader off after each read
 const unsigned long READ_FLASH_MS        = 300;    // LED flash after a good read
 const unsigned long FOG_BLINK_MS         = 250;    // LED blink speed during fog
-const bool          DEBUG                = false;  // true: extra "# ..." lines (Java ignores them)
+const bool          DEBUG                = true;   // echo activity to the Serial Monitor (2400 baud)
 
 // ----------------------------------------------------------------------------
 // Hardware objects
 // ----------------------------------------------------------------------------
-#define xbee Serial                                      // the XBee is on the hardware serial pins
-SoftwareSerial rfidSerial(PIN_RFID_SOUT, PIN_UNUSED_TX); // the reader only talks, never listens
+SoftwareSerial xbee(PIN_XBEE_RX, PIN_XBEE_TX);   // the radio (Lab 8 wiring)
+#define rfidSerial Serial                        // the reader, on the hardware RX pin
 
 // ----------------------------------------------------------------------------
 // LED state
@@ -149,13 +146,18 @@ void sendLine(const char* type, const char* value) {
     xbee.print(value);
   }
   xbee.print('\n');  // '\n' only, no '\r', keeps Java parsing simple
+
+  if (DEBUG) {       // echo to the Serial Monitor
+    Serial.print(F("-> "));
+    Serial.print(type);
+    if (value != nullptr) { Serial.print(','); Serial.print(value); }
+    Serial.println();
+  }
 }
 
-/** Optional diagnostic line. Starts with '#', so Java's parser ignores it. */
+/** Diagnostic line for the Serial Monitor only. */
 void debugLine(const __FlashStringHelper* text) {
-  if (!DEBUG) return;
-  xbee.print(F("# "));
-  xbee.println(text);
+  if (DEBUG) Serial.println(text);
 }
 
 // ============================================================================
@@ -164,6 +166,7 @@ void debugLine(const __FlashStringHelper* text) {
 
 /** Act on one complete command line such as "G,1". */
 void handleCommand(const char* cmd) {
+  if (DEBUG) { Serial.print(F("<- ")); Serial.println(cmd); }
   if (cmd[0] == 'P' && cmd[1] == '\0') {   // ping
     sendLine("R", STATION_NAME);
     return;
@@ -177,7 +180,7 @@ void handleCommand(const char* cmd) {
   }
 }
 
-/** Collect characters until '\n', then run the command. */
+/** Collect characters from the XBee until '\n', then run the command. */
 void readCommands() {
   while (xbee.available()) {
     char c = xbee.read();
@@ -216,7 +219,7 @@ void onCardRead(const char* id) {
   lastUidTime = millis();
 
   // The reader keeps sending while the card stays on it. Switch it off
-  // briefly: this also stops it blocking incoming XBee commands.
+  // briefly so one tap gives one read.
   digitalWrite(PIN_RFID_ENABLE, HIGH);
   readerOffUntil = millis() + READER_PAUSE_MS;
 }
@@ -307,15 +310,14 @@ void setup() {
   pinMode(PIN_RFID_ENABLE, OUTPUT);
   digitalWrite(PIN_RFID_ENABLE, HIGH);  // reader off until setup is done
 
-  xbee.begin(9600);        // must match the XBee's BD setting
-  rfidSerial.begin(2400);  // the Parallax reader's fixed speed
+  xbee.begin(9600);        // must match the XBee's BD setting (as in Lab 8)
+  rfidSerial.begin(2400);  // the Parallax reader's fixed speed (also the Serial Monitor speed)
 
   const char* myAddress = (strcmp(STATION_NAME, "RIVER") == 0) ? "3" : "2";
   bool radioOk = configureXBee(myAddress);
-  xbee.print('\n');                    // end any half line (e.g. "+++" when no XBee answered)
   sendLine("R", STATION_NAME);
   if (radioOk) debugLine(F("XBee setup OK"));
-  else         debugLine(F("XBee setup FAILED (fine if testing over FTDI)"));
+  else         debugLine(F("XBee setup FAILED - check XBee wiring (10/11) and power"));
 
   // Boot signal on the LED: one long glow = XBee OK, three slow blinks = no XBee answer.
   // (delay() is fine here: it runs once, before the game loop starts.)
