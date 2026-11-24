@@ -1,5 +1,6 @@
 package edu.aus.tribute.ui;
 
+import edu.aus.tribute.comm.NodeId;
 import edu.aus.tribute.events.EventBus;
 import edu.aus.tribute.events.TimerEvents;
 import edu.aus.tribute.state.MatchSnapshot;
@@ -15,6 +16,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.Timer;
 import javax.swing.WindowConstants;
 import java.awt.BorderLayout;
@@ -25,7 +27,7 @@ import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
+/*
  * The Gamemaker's screen on the laptop: phase, time left, each Tribute's HP and
  * gear, the current hazard, and a running log. Buttons start and reset matches.
  *
@@ -41,6 +43,8 @@ public class Dashboard extends JFrame {
     private final JLabel result = new JLabel(" ");
     private final List<TributeCard> cards = new ArrayList<>();
     private final DefaultListModel<String> logModel = new DefaultListModel<>();
+    private final JTextField[] nameFields = { new JTextField("Tribute 1", 10), new JTextField("Tribute 2", 10) };
+    private static final NodeId[] ARMBANDS = { NodeId.POD1, NodeId.POD2 };
 
     public Dashboard(EventBus bus) {
         super("Tribute - Gamemaker dashboard");
@@ -72,6 +76,22 @@ public class Dashboard extends JFrame {
         buttons.add(start);
         buttons.add(reset);
         top.add(buttons, BorderLayout.EAST);
+
+        // ---- player names: typed in the lobby, used everywhere after that ----
+        JPanel names = new JPanel();
+        names.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
+        names.add(new JLabel("Player 1:"));
+        names.add(nameFields[0]);
+        names.add(Box.createHorizontalStrut(14));
+        names.add(new JLabel("Player 2:"));
+        names.add(nameFields[1]);
+        JButton applyNames = new JButton("Set names");
+        applyNames.addActionListener(e -> sendNames(bus));
+        names.add(applyNames);
+        for (JTextField field : nameFields) {          // Enter works too
+            field.addActionListener(e -> sendNames(bus));
+        }
+        top.add(names, BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
 
         // ---- centre: one card per Tribute ----
@@ -101,7 +121,17 @@ public class Dashboard extends JFrame {
         setLocationByPlatform(true);
     }
 
-    /** Called from the game thread; hops to the UI thread before touching Swing. */
+    // Sends whatever is typed in the two name boxes to the game.
+    private void sendNames(EventBus bus) {
+        for (int i = 0; i < nameFields.length; i++) {
+            String typed = nameFields[i].getText().trim();
+            if (!typed.isEmpty()) {
+                bus.publish(new TimerEvents.RenamePlayer(ARMBANDS[i], typed));
+            }
+        }
+    }
+
+    // Called from the game thread; hops to the UI thread before touching Swing.
     public void show(MatchSnapshot snap) {
         javax.swing.SwingUtilities.invokeLater(() -> render(snap));
     }
@@ -114,6 +144,12 @@ public class Dashboard extends JFrame {
         result.setText(snap.result().isEmpty() ? " " : snap.result());
         for (int i = 0; i < cards.size() && i < snap.tributes().size(); i++) {
             cards.get(i).render(snap.tributes().get(i));
+            // Show the real name, unless the user is typing in that box right now.
+            JTextField field = nameFields[i];
+            String actual = snap.tributes().get(i).name();
+            if (!field.isFocusOwner() && !field.getText().equals(actual)) {
+                field.setText(actual);
+            }
         }
         logModel.clear();
         for (String line : snap.recentLog()) {
@@ -121,7 +157,7 @@ public class Dashboard extends JFrame {
         }
     }
 
-    /** One player's panel. */
+    // One player's panel.
     @SuppressWarnings("serial")
     private static final class TributeCard extends JPanel {
         private final JLabel name = new JLabel();

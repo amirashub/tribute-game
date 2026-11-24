@@ -17,23 +17,23 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/**
+/*
  * Plays the game's sounds through the PC's speakers (or a Bluetooth speaker
  * connected to it), so room-wide moments are loud enough for the whole arena.
  * The Cornucopia's small buzzer still plays every sound locally.
  *
  * Which sounds play here is set in match.properties:
  * <pre>
- *   pc.sound=room   hazard warning, cannon and refresh only (default)
+ *   pc.sound=room   hazard warning, cannon, refresh and hit (default)
  *   pc.sound=all    every sound, including granted / denied
  *   pc.sound=off    PC stays silent
  *   pc.sound.volume=80   0..100
  * </pre>
  *
  * Each sound is synthesised in code, so no audio files are needed. To use a
- * real sound effect instead, put a WAV file named after the sound
- * (hazard.wav, cannon.wav, refresh.wav, granted.wav, denied.wav) in a
- * "sounds" folder next to the program; it is used automatically.
+ * real sound effect instead, put a file named after the sound (hazard, cannon
+ * or canon, refresh, granted, denied, hit) in a "sounds" folder next to the
+ * program. On macOS mp3, m4a, aac, wav and aiff all work; elsewhere only wav.
  *
  * On macOS sounds are played with the system's "afplay" command (Java Sound
  * crashes there when Intel Java runs on an Apple-silicon Mac).
@@ -57,10 +57,10 @@ public class PcSpeaker implements Consumer<Sound> {
     });
     private volatile boolean audioBroken;
 
-    /**
-     * @param mode    "room", "all" or "off" (see class comment)
-     * @param volume  0..100
-     */
+    
+     // @param mode    "room", "all" or "off" (see class comment)
+     // @param volume  0..100
+     
     public PcSpeaker(String mode, int volume, File soundFolder) {
         switch (mode == null ? "room" : mode.trim().toLowerCase()) {
             case "off":
@@ -70,13 +70,13 @@ public class PcSpeaker implements Consumer<Sound> {
                 enabled = Set.of(Sound.values());
                 break;
             default:
-                enabled = Set.of(Sound.HAZARD, Sound.CANNON, Sound.REFRESH);
+                enabled = Set.of(Sound.HAZARD, Sound.CANNON, Sound.REFRESH, Sound.HIT);
         }
         this.volume = Math.max(0, Math.min(100, volume)) / 100.0;
         this.soundFolder = soundFolder;
     }
 
-    /** Called by NodeCommander whenever the Cornucopia is told to play a sound. */
+    // Called by NodeCommander whenever the Cornucopia is told to play a sound.
     @Override
     public void accept(Sound sound) {
         if (!enabled.contains(sound) || audioBroken) {
@@ -90,7 +90,7 @@ public class PcSpeaker implements Consumer<Sound> {
         player.shutdown();
     }
 
-    /** --sound-test: plays every sound once, in order, then returns. */
+    // --sound-test: plays every sound once, in order, then returns.
     public void playAllAndWait() throws InterruptedException {
         for (Sound s : Sound.values()) {
             player.execute(() -> {
@@ -112,22 +112,54 @@ public class PcSpeaker implements Consumer<Sound> {
         }
     }
 
-    // ================= playback =================
-    //
-    // On macOS we do NOT use Java Sound. An Intel (x86_64) Java running on an
-    // Apple-silicon Mac through Rosetta crashes the whole JVM inside Apple's
-    // audio converter the moment a line is opened. Instead each sound is
-    // written once to a temporary WAV file and played with "afplay", the
-    // player built into macOS. Other systems use one Java Sound line that is
-    // opened once and kept open.
+    // playback
+   
+    // Each sound is written once to a temporary WAV file and played with "afplay", the
+    // player built into macOS. 
+    // Other systems use one Java Sound line that is opened once and kept open.
 
     static final boolean MAC = System.getProperty("os.name", "").toLowerCase().contains("mac");
 
-    private SourceDataLine line;                                   // only touched on the pc-audio thread
+    private SourceDataLine line;// only touched on the pc-audio thread
     private final Map<Sound, File> wavFiles = new EnumMap<>(Sound.class);
+
+    private static final String[] EXTENSIONS = {"mp3", "m4a", "aac", "wav", "aiff"};
+
+    // The team's own recording for this sound (sounds/hazard.mp3 etc.), or null.
+    private File ownFile(Sound sound) {
+        String name = sound.name().toLowerCase();
+        String[] names = sound == Sound.CANNON ? new String[] {"cannon", "canon"} : new String[] {name};
+        for (String n : names) {
+            for (String ext : EXTENSIONS) {
+                File f = new File(soundFolder, n + "." + ext);
+                if (f.isFile()) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void runAfplay(File file) throws Exception {
+        Process p = new ProcessBuilder("afplay", "-v", String.format(java.util.Locale.ROOT, "%.2f", volume),
+                file.getAbsolutePath())
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .start();
+        if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {   // long files are cut off after 10 s
+            p.destroy();
+        }
+    }
 
     private void play(Sound sound) {
         try {
+            if (MAC) {
+                File own = ownFile(sound);
+                if (own != null) {
+                    runAfplay(own);
+                    return;
+                }
+            }
             byte[] pcm = cache.computeIfAbsent(sound, this::load);
             if (MAC) {
                 playWithAfplay(sound, pcm);
@@ -158,7 +190,7 @@ public class PcSpeaker implements Consumer<Sound> {
         }
     }
 
-    /** Saves 16-bit mono PCM as a .wav file (no audio device involved). */
+    // Saves 16-bit mono PCM as a .wav file (no audio device involved).
     static void writeWav(byte[] pcm, File out) throws Exception {
         try (AudioInputStream in = new AudioInputStream(new ByteArrayInputStream(pcm), FORMAT, pcm.length / 2)) {
             AudioSystem.write(in, AudioFileFormat.Type.WAVE, out);
@@ -168,14 +200,14 @@ public class PcSpeaker implements Consumer<Sound> {
     private void playWithJavaSound(byte[] pcm) throws Exception {
         if (line == null) {
             line = AudioSystem.getSourceDataLine(FORMAT);
-            line.open(FORMAT, (int) (RATE * 2));   // 1 s buffer (16-bit mono)
+            line.open(FORMAT, (int) (RATE * 2)); // 1 s buffer (16-bit mono)
             line.start();
         }
         line.write(pcm, 0, pcm.length);
         line.drain();
     }
 
-    /** The sound's PCM: a WAV from the sounds folder if there is one, else synthesised. */
+    // The sound's PCM: a WAV from the sounds folder if there is one, else synthesised.
     private byte[] load(Sound sound) {
         File wav = new File(soundFolder, sound.name().toLowerCase() + ".wav");
         if (wav.isFile()) {
@@ -189,8 +221,8 @@ public class PcSpeaker implements Consumer<Sound> {
         }
         return toBytes(render(sound), volume);
     }
-
-    /** Closes the audio line when the program exits. */
+    
+    // Closes the audio line when the program exits. 
     private void closeLine() {
         if (line != null) {
             line.close();
@@ -198,7 +230,7 @@ public class PcSpeaker implements Consumer<Sound> {
         }
     }
 
-    /** Samples (-1..1) to 16-bit little-endian PCM at the chosen volume. */
+    // Samples (-1..1) to 16-bit little-endian PCM at the chosen volume.
     static byte[] toBytes(double[] samples, double volume) {
         byte[] out = new byte[samples.length * 2];
         for (int i = 0; i < samples.length; i++) {
@@ -210,9 +242,9 @@ public class PcSpeaker implements Consumer<Sound> {
         return out;
     }
 
-    // ================= synthesis =================
+    // synthesis
 
-    /** Builds the samples (-1..1) for one game sound. */
+    // Builds the samples (-1..1) for one game sound.
     static double[] render(Sound sound) {
         switch (sound) {
             case HAZARD:  return siren();
@@ -220,11 +252,12 @@ public class PcSpeaker implements Consumer<Sound> {
             case REFRESH: return chime(new double[] {523.25, 659.25, 783.99, 1046.5}, 0.16, 0.9);
             case GRANTED: return chime(new double[] {880, 1318.5}, 0.11, 0.35);
             case DENIED:  return buzz();
+            case HIT:     return hit();
             default:      return new double[0];
         }
     }
 
-    /** Air-raid style siren: pitch sweeps 500 -> 1100 -> 500 Hz, twice (2.4 s). */
+    // Air-raid style siren: pitch sweeps 500 -> 1100 -> 500 Hz, twice (2.4 s).
     private static double[] siren() {
         int n = (int) (RATE * 2.4);
         double[] s = new double[n];
@@ -240,24 +273,24 @@ public class PcSpeaker implements Consumer<Sound> {
         return fade(s, 0.02, 0.15);
     }
 
-    /** The cannon: a deep thump plus a burst of rumble, dying away over 1.6 s. */
+    // The cannon: a deep thump plus a burst of rumble, dying away over 1.6 s.
     private static double[] cannon() {
         int n = (int) (RATE * 1.6);
         double[] s = new double[n];
-        Random noise = new Random(42);     // fixed seed: the same boom every time
+        Random noise = new Random(42);// fixed seed: the same boom every time
         double rumble = 0;
         for (int i = 0; i < n; i++) {
             double t = i / RATE;
             double decay = Math.exp(-t * 3.2);
-            double freq = 70 * Math.exp(-t * 1.5) + 38;                    // pitch drops as it fades
+            double freq = 70 * Math.exp(-t * 1.5) + 38; // pitch drops as it fades
             double thump = Math.sin(2 * Math.PI * freq * t);
             rumble = 0.97 * rumble + 0.03 * (noise.nextDouble() * 2 - 1); // low-passed noise
             s[i] = decay * (0.8 * thump + 2.5 * rumble);
         }
         return fade(s, 0.002, 0.2);
     }
-
-    /** Bell-like notes one after another, each ringing on under the next. */
+    
+    // Bell-like notes one after another, each ringing on under the next. 
     private static double[] chime(double[] notes, double gap, double ring) {
         int n = (int) (RATE * (gap * (notes.length - 1) + ring));
         double[] s = new double[n];
@@ -273,7 +306,21 @@ public class PcSpeaker implements Consumer<Sound> {
         return fade(s, 0.005, 0.05);
     }
 
-    /** Two low, harsh buzzes. */
+    // A short, dull thud with a bit of crack on top (0.25 s): "someone was hit".
+    private static double[] hit() {
+        int n = (int) (RATE * 0.25);
+        double[] s = new double[n];
+        Random noise = new Random(7);
+        for (int i = 0; i < n; i++) {
+            double t = i / RATE;
+            double thud = Math.sin(2 * Math.PI * (140 * Math.exp(-t * 9) + 60) * t);
+            double crack = (noise.nextDouble() * 2 - 1) * Math.exp(-t * 40);
+            s[i] = Math.exp(-t * 14) * (0.9 * thud + 0.5 * crack);
+        }
+        return fade(s, 0.001, 0.03);
+    }
+
+    // Two low, harsh buzzes. 
     private static double[] buzz() {
         int n = (int) (RATE * 0.75);
         double[] s = new double[n];
@@ -281,13 +328,13 @@ public class PcSpeaker implements Consumer<Sound> {
             double t = i / RATE;
             boolean on = t < 0.3 || (t > 0.42 && t < 0.72);
             if (on) {
-                s[i] = 0.5 * Math.signum(Math.sin(2 * Math.PI * 160 * t));   // square wave
+                s[i] = 0.5 * Math.signum(Math.sin(2 * Math.PI * 160 * t));// square wave
             }
         }
         return fade(s, 0.005, 0.03);
     }
 
-    /** Short fade in/out so sounds start and stop without a click. */
+    // Short fade in/out so sounds start and stop without a click. 
     private static double[] fade(double[] s, double inSeconds, double outSeconds) {
         int in = (int) (RATE * inSeconds);
         int out = (int) (RATE * outSeconds);

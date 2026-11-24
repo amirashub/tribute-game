@@ -1,116 +1,79 @@
 /*
- * ============================================================================
  *  TRIBUTE - Zone Station node (Cave, River)
- * ============================================================================
- *  Board : LilyPad Arduino, powered at 5V (power bank or 5V supply), because
- *          the RFID reader needs 4.5-5.5V.
- *  RFID  : Parallax 125 kHz RFID Card Reader (Serial, #28140).
- *  Radio : XBee Series 1 (802.15.4) in transparent mode, on SoftwareSerial
- *          pins 10/11 exactly as in Lab 8. The sketch sets its address (CAVE = MY 2,
- *          RIVER = MY 3) and destination (the PC) at every boot.
- *
- *  One sketch for both stations. Before uploading, set STATION_NAME
- *  below to "CAVE" or "RIVER". Nothing else changes.
- *
- *  What this node does
- *  -------------------
- *  Reads a weapon's RFID card and reports it to Java as "T,<id>".
- *  Java applies the zone's effect (Cave: ranged immunity, River: healing)
- *  and gives feedback through the player's own armband.
- *  An LED flashes on every read, and blinks continuously while Java says
- *  this station is covered by the Poison fog hazard.
+ *  One sketch for both stations.
  *
  *  Message protocol (text lines ending in '\n')
- *  --------------------------------------------
  *  Node -> Java :  R,<STATION_NAME>   node booted and is ready
  *                  T,<id>             a card was read (10 hex characters)
  *  Java -> Node :  G,1 / G,0          Poison fog on / off (LED blinks)
  *                  P                  ping; node answers with R,<STATION_NAME>
  *
- *  Debugging: keep the FTDI plugged in and open the Serial Monitor at
- *  2400 baud. It shows every line sent to Java ("-> T,...") and every
- *  command received ("<- G,1").
- *
- *  IMPORTANT: the reader's SOUT wire goes to the RX pin, which the FTDI also
- *  uses for uploading. Disconnect that one wire while uploading, then put
- *  it back. (The XBee can stay connected, as in the labs.)
- *
- *  Libraries: SoftwareSerial (built in)
- * ============================================================================
  */
 
 #include <SoftwareSerial.h>
 
-// ----------------------------------------------------------------------------
 // Which station is this? Change before uploading to each board.
-// ----------------------------------------------------------------------------
 const char* STATION_NAME = "CAVE";   // "CAVE" or "RIVER"
 
-// ----------------------------------------------------------------------------
 // ZigBee network (must match the PC's XBee: ID 1170, MY 0, API mode)
 // Addresses: 1 CORNUCOPIA, 2 CAVE, 3 RIVER, 4 POD1, 5 POD2
-// ----------------------------------------------------------------------------
 const char* XBEE_PAN_ID = "1170";   // group 70's lab network ID
 
-// ----------------------------------------------------------------------------
 // Pin map
-// ----------------------------------------------------------------------------
 // Reader SOUT -> RX (D0, the RXI pin on the FTDI header), 2400 baud
 const uint8_t PIN_XBEE_RX     = 10;  // XBee TX / DOUT -> D10  (as in Lab 8)
 const uint8_t PIN_XBEE_TX     = 11;  // D11 -> XBee RX / DIN   (as in Lab 8)
 const uint8_t PIN_RFID_ENABLE = 3;   // D3 -> reader /ENABLE (LOW = reading)
 const uint8_t PIN_LED         = 6;   // station LED (LilyPad LED has its resistor built in)
 
-// ----------------------------------------------------------------------------
 // Tunable settings
-// ----------------------------------------------------------------------------
 const unsigned long SAME_TAG_COOLDOWN_MS = 2000;   // ignore re-taps of the same card
 const unsigned long READER_PAUSE_MS      = 300;    // reader off after each read
 const unsigned long READ_FLASH_MS        = 300;    // LED flash after a good read
 const unsigned long FOG_BLINK_MS         = 250;    // LED blink speed during fog
 const bool          DEBUG                = true;   // echo activity to the Serial Monitor (2400 baud)
 
-// ----------------------------------------------------------------------------
 // Hardware objects
-// ----------------------------------------------------------------------------
 SoftwareSerial xbee(PIN_XBEE_RX, PIN_XBEE_TX);   // the radio (Lab 8 wiring)
 #define rfidSerial Serial                        // the reader, on the hardware RX pin
 
-// ----------------------------------------------------------------------------
 // LED state
-// ----------------------------------------------------------------------------
 bool          fogActive     = false;  // set by Java with G,1 / G,0
 unsigned long flashUntil    = 0;      // LED stays on until this time after a read
+// Time of the last LED change while fogged.
 unsigned long lastFogToggle = 0;
+// Whether the fog blink is on or off right now.
 bool          fogBlinkOn    = false;
 
-// ----------------------------------------------------------------------------
 // RFID state
 // A Parallax reader sends 12 bytes per card: 0x0A, 10 ID characters, 0x0D.
-// ----------------------------------------------------------------------------
+// The card ID being built: 10 characters plus an end marker.
 char          rfidPacket[11];          // the 10 ID characters + '\0'
+// How many ID characters have arrived so far.
 uint8_t       rfidIndex    = 0;
+// True between the start byte and the stop byte of a card.
 bool          rfidInPacket = false;
+// The last card read. Used to ignore the same card tapped twice in a row.
 char          lastUid[11]  = "";
+// When that card was read.
 unsigned long lastUidTime  = 0;
+// The reader is switched off for a moment after every read, until this time.
 unsigned long readerOffUntil = 0;      // reader paused after a read until this time
 
-// ----------------------------------------------------------------------------
 // Incoming command line buffer
-// ----------------------------------------------------------------------------
+// The command from Java that is being received, one character at a time.
 char    cmdLine[32];
+// How many characters of it have arrived.
 uint8_t cmdLen = 0;
 
-// ============================================================================
 // LED
-// ============================================================================
 
-/** Light the LED for a short moment to confirm a read. */
+// Light the LED for a short moment to confirm a read.
 void flashLed() {
   flashUntil = millis() + READ_FLASH_MS;
 }
 
-/**
+/*
  * Called every loop. Priority: a read flash wins, then fog blinking,
  * otherwise the LED is off.
  */
@@ -134,11 +97,9 @@ void updateLed() {
   digitalWrite(PIN_LED, LOW);
 }
 
-// ============================================================================
 // Outgoing messages
-// ============================================================================
 
-/** Send one protocol line to Java, e.g. sendLine("T", "0F0184F07A"). */
+// Send one protocol line to Java, e.g. sendLine("T", "0F0184F07A").
 void sendLine(const char* type, const char* value) {
   xbee.print(type);
   if (value != nullptr) {
@@ -155,16 +116,14 @@ void sendLine(const char* type, const char* value) {
   }
 }
 
-/** Diagnostic line for the Serial Monitor only. */
+// Diagnostic line for the Serial Monitor only.
 void debugLine(const __FlashStringHelper* text) {
   if (DEBUG) Serial.println(text);
 }
 
-// ============================================================================
 // Incoming commands
-// ============================================================================
 
-/** Act on one complete command line such as "G,1". */
+// Act on one complete command line such as "G,1".
 void handleCommand(const char* cmd) {
   if (DEBUG) { Serial.print(F("<- ")); Serial.println(cmd); }
   if (cmd[0] == 'P' && cmd[1] == '\0') {   // ping
@@ -180,7 +139,7 @@ void handleCommand(const char* cmd) {
   }
 }
 
-/** Collect characters from the XBee until '\n', then run the command. */
+// Collect characters from the XBee until '\n', then run the command.
 void readCommands() {
   while (xbee.available()) {
     char c = xbee.read();
@@ -197,17 +156,16 @@ void readCommands() {
   }
 }
 
-// ============================================================================
 // RFID (Parallax 125 kHz serial reader)
-// ============================================================================
 
-/** True for 0-9 and A-F: the only characters a valid card ID contains. */
+// True for 0-9 and A-F: the only characters a valid card ID contains.
 bool isHexChar(char c) {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
 }
 
-/** A full, valid card ID arrived: report it unless it is a repeat. */
+// A full, valid card ID arrived: report it unless it is a repeat.
 void onCardRead(const char* id) {
+  // The same card read again within 2 seconds is ignored. A different card, or the same one later, is reported.
   bool sameTag   = strcmp(id, lastUid) == 0;
   bool tooRecent = millis() - lastUidTime < SAME_TAG_COOLDOWN_MS;
 
@@ -224,14 +182,16 @@ void onCardRead(const char* id) {
   readerOffUntil = millis() + READER_PAUSE_MS;
 }
 
-/** Called every loop: assembles the reader's 12-byte packets. */
+// Called every loop: assembles the reader's 12-byte packets.
 void pollRfid() {
   // Turn the reader back on after its pause
+  // The reader's pause is over: switch it back on.
   if (readerOffUntil != 0 && (long)(millis() - readerOffUntil) >= 0) {
     readerOffUntil = 0;
     digitalWrite(PIN_RFID_ENABLE, LOW);
   }
 
+  // Read the card bytes as they arrive.
   while (rfidSerial.available()) {
     char c = rfidSerial.read();
     if (c == 0x0A) {                       // start byte: begin a new packet
@@ -253,14 +213,12 @@ void pollRfid() {
   }
 }
 
-// ============================================================================
 // XBee setup (Series 1 / 802.15.4)
 // Every boot, the sketch gives its XBee the game's network settings using
 // AT commands, so no XCTU is needed for the nodes. Nothing is saved to the
 // XBee (no ATWR): the settings are simply applied again at every boot.
-// ============================================================================
 
-/** Waits for the XBee to answer "OK\r". */
+// Waits for the XBee to answer "OK\r".
 bool xbeeWaitOk(unsigned long timeoutMs) {
   unsigned long start = millis();
   char last[3] = {0, 0, 0};
@@ -275,7 +233,7 @@ bool xbeeWaitOk(unsigned long timeoutMs) {
   return false;
 }
 
-/** Sends one AT command such as "ATMY2" and waits for OK. */
+// Sends one AT command such as "ATMY2" and waits for OK.
 bool xbeeCommand(const char* cmd, const char* value) {
   xbee.print(cmd);
   if (value != nullptr) xbee.print(value);
@@ -283,7 +241,7 @@ bool xbeeCommand(const char* cmd, const char* value) {
   return xbeeWaitOk(1000);
 }
 
-/** Channel, network ID, MAC mode + this node's address; everything we send goes to the PC (address 0). */
+// Channel, network ID, MAC mode + this node's address; everything we send goes to the PC (address 0).
 bool configureXBee(const char* myAddress) {
   delay(1100);                          // XBee needs 1 s of silence before "+++"
   while (xbee.available()) xbee.read(); // throw away anything left over
@@ -300,9 +258,7 @@ bool configureXBee(const char* myAddress) {
   return ok;
 }
 
-// ============================================================================
 // Setup and main loop
-// ============================================================================
 
 void setup() {
   pinMode(PIN_LED, OUTPUT);

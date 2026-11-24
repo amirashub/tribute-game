@@ -1,84 +1,46 @@
-/*
- * ============================================================================
- *  TRIBUTE - Cornucopia + Gamemaker Console node
- * ============================================================================
- *  Board : LilyPad Arduino, powered at 5V (power bank or 5V supply), because
- *          the RFID reader and the servo both need 5V.
- *  RFID  : Parallax 125 kHz RFID Card Reader (Serial, #28140).
- *  Radio : XBee Series 1 (802.15.4) in transparent mode, on SoftwareSerial
- *          pins 10/11 exactly as in Lab 8. The sketch sets its address (MY 1) and
- *          destination (the PC) at every boot.
- *
+/* TRIBUTE - Cornucopia + Gamemaker Console node
  *  What this node does
- *  -------------------
  *  1. Cornucopia: reads a weapon's RFID card and reports it to Java
  *     as "T,<id>". Java decides whether a reload is granted.
- *  2. Console:    drives the countdown needle (servo) and the buzzer when
- *     Java tells it to.
+ *  2. Console:    drives the buzzer when Java tells it to.
  *
- *  Message protocol (text lines ending in '\n')
- *  --------------------------------------------
+ *  Message protocol
  *  Node -> Java :  R,CORNUCOPIA     node booted and is ready
  *                  T,<id>           a card was read (10 hex characters)
- *  Java -> Node :  S,<angle>        move needle to 0..180 (180 = full time)
- *                  Z,<pattern>      play buzzer pattern (see table below)
+ *  Java -> Node :  Z,<pattern>      play buzzer pattern (see table below)
  *                  P                ping; node answers with R,CORNUCOPIA
- *
- *  Debugging: keep the FTDI plugged in and open the Serial Monitor at
- *  2400 baud. It shows every line sent to Java ("-> T,...") and every
- *  command received ("<- S,90").
- *
- *  IMPORTANT: the reader's SOUT wire goes to the RX pin, which the FTDI also
- *  uses for uploading. Disconnect that one wire while uploading, then put
- *  it back. (The XBee can stay connected, as in the labs.)
- *
- *  Libraries: Servo, SoftwareSerial (both built in)
- * ============================================================================
  */
 
-#include <Servo.h>
 #include <SoftwareSerial.h>
 
-// ----------------------------------------------------------------------------
 // Pin map
-// ----------------------------------------------------------------------------
 // Reader SOUT -> RX (D0, the RXI pin on the FTDI header), 2400 baud
 const uint8_t PIN_XBEE_RX     = 10;  // XBee TX / DOUT -> D10  (as in Lab 8)
 const uint8_t PIN_XBEE_TX     = 11;  // D11 -> XBee RX / DIN   (as in Lab 8)
 const uint8_t PIN_RFID_ENABLE = 3;   // D3 -> reader /ENABLE (LOW = reading)
 const uint8_t PIN_BUZZER      = 4;   // passive buzzer module S pin (middle pin to +)
-const uint8_t PIN_SERVO       = 5;   // servo signal (orange wire)
 
-// ----------------------------------------------------------------------------
 // Tunable settings
-// ----------------------------------------------------------------------------
 const char*         NODE_NAME            = "CORNUCOPIA";
 const char*         XBEE_MY              = "1";    // this node's XBee address
 const unsigned long SAME_TAG_COOLDOWN_MS = 2000;   // ignore re-taps of the same card
 const unsigned long READER_PAUSE_MS      = 300;    // reader off after each read
-const unsigned long SERVO_STEP_MS        = 15;     // needle speed (ms per degree)
 const bool          DEBUG                = true;   // echo activity to the Serial Monitor (2400 baud)
 
-// ----------------------------------------------------------------------------
 // ZigBee network (must match the PC's XBee: ID 1170, MY 0, API mode)
 // Addresses: 1 CORNUCOPIA, 2 CAVE, 3 RIVER, 4 POD1, 5 POD2
-// ----------------------------------------------------------------------------
 const char* XBEE_PAN_ID = "1170";   // group 70's lab network ID
 
-// ----------------------------------------------------------------------------
 // Hardware objects
-// ----------------------------------------------------------------------------
 SoftwareSerial xbee(PIN_XBEE_RX, PIN_XBEE_TX);   // the radio (Lab 8 wiring)
 #define rfidSerial Serial                        // the reader, on the hardware RX pin
-Servo          needle;
 
+// Works out how many steps a buzzer pattern has.
 #define LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-// ----------------------------------------------------------------------------
 // Buzzer patterns (passive buzzer module, driven with tone())
 // Each step is {frequency in Hz, duration in ms}; frequency 0 = silence.
 // Played without delay() so RFID and the radio keep working meanwhile.
-// ----------------------------------------------------------------------------
 struct Step { uint16_t hz; uint16_t ms; };
 
 const Step P_CHIRP[]   = {{2000, 60}};                                       // card read
@@ -88,47 +50,45 @@ const Step P_REFRESH[] = {{1047,80},{0,40},{1319,80},{0,40},{1568,80},{0,40},{20
 const Step P_GRANTED[] = {{1568,80},{0,50},{2093,200}};                      // Z,4
 const Step P_DENIED[]  = {{400,300},{0,120},{300,400}};                      // Z,5
 
+// The buzzer pattern that is playing now (null when silent).
 const Step*   patSteps     = nullptr;  // pattern currently playing
+// How many steps it has.
 uint8_t       patLen       = 0;
+// Which step is playing.
 uint8_t       patIdx       = 0;
+// When that step began.
 unsigned long patStepStart = 0;
 
-// ----------------------------------------------------------------------------
-// Needle (servo) state - we move one degree at a time for a smooth sweep
-// ----------------------------------------------------------------------------
-int           servoPos      = 180;
-int           servoTarget   = 180;
-unsigned long lastServoStep = 0;
-
-// ----------------------------------------------------------------------------
 // RFID state
 // A Parallax reader sends 12 bytes per card: 0x0A, 10 ID characters, 0x0D.
-// ----------------------------------------------------------------------------
+// The card ID being built: 10 characters plus an end marker.
 char          rfidPacket[11];          // the 10 ID characters + '\0'
+// How many ID characters have arrived so far.
 uint8_t       rfidIndex   = 0;
+// True between the start byte and the stop byte of a card.
 bool          rfidInPacket = false;
+// The last card read. Used to ignore the same card tapped twice in a row.
 char          lastUid[11] = "";
+// When that card was read.
 unsigned long lastUidTime = 0;
+// The reader is switched off for a moment after every read, until this time.
 unsigned long readerOffUntil = 0;      // reader paused after a read until this time
 
-// ----------------------------------------------------------------------------
 // Incoming command line buffer
-// ----------------------------------------------------------------------------
+// The command from Java that is being received, one character at a time.
 char    cmdLine[32];
+// How many characters of it have arrived.
 uint8_t cmdLen = 0;
 
-// ============================================================================
 // Buzzer
-// ============================================================================
-
-/** Sound (or silence) for one step of the current pattern. */
+// Sound (or silence) for one step of the current pattern. 
 void startStep() {
   if (patSteps[patIdx].hz) tone(PIN_BUZZER, patSteps[patIdx].hz);
   else                     noTone(PIN_BUZZER);
   patStepStart = millis();
 }
 
-/** Start a pattern, replacing whatever was playing. */
+// Start a pattern, replacing whatever was playing. 
 void playPattern(const Step* steps, uint8_t len) {
   patSteps = steps;
   patLen   = len;
@@ -136,7 +96,7 @@ void playPattern(const Step* steps, uint8_t len) {
   startStep();
 }
 
-/** Called every loop: moves to the next step when the current one's time is up. */
+// Called every loop: moves to the next step when the current one's time is up. 
 void updateBuzzer() {
   if (patSteps == nullptr) return;
   if (millis() - patStepStart < patSteps[patIdx].ms) return;
@@ -150,7 +110,7 @@ void updateBuzzer() {
   startStep();
 }
 
-/** Map the number in a "Z,<n>" command to a pattern. */
+// Map the number in a "Z,<n>" command to a pattern. 
 void playByCode(int code) {
   switch (code) {
     case 1: playPattern(P_HAZARD,  LEN(P_HAZARD));  break;
@@ -162,24 +122,8 @@ void playByCode(int code) {
   }
 }
 
-// ============================================================================
-// Needle
-// ============================================================================
-
-/** Called every loop: nudges the servo one degree toward its target. */
-void updateServo() {
-  if (servoPos == servoTarget) return;
-  if (millis() - lastServoStep < SERVO_STEP_MS) return;
-  lastServoStep = millis();
-  servoPos += (servoTarget > servoPos) ? 1 : -1;
-  needle.write(servoPos);
-}
-
-// ============================================================================
 // Outgoing messages
-// ============================================================================
-
-/** Send one protocol line to Java, e.g. sendLine("T", "0F0184F07A"). */
+// Send one protocol line to Java, e.g. sendLine("T", "0F0184F07A").
 void sendLine(const char* type, const char* value) {
   xbee.print(type);
   if (value != nullptr) {
@@ -196,16 +140,14 @@ void sendLine(const char* type, const char* value) {
   }
 }
 
-/** Diagnostic line for the Serial Monitor only. */
+// Diagnostic line for the Serial Monitor only.
 void debugLine(const __FlashStringHelper* text) {
   if (DEBUG) Serial.println(text);
 }
 
-// ============================================================================
 // Incoming commands
-// ============================================================================
 
-/** Act on one complete command line such as "S,90" or "Z,2". */
+// Act on one complete command line such as "S,90" or "Z,2".
 void handleCommand(const char* cmd) {
   if (DEBUG) { Serial.print(F("<- ")); Serial.println(cmd); }
   if (cmd[0] == 'P' && cmd[1] == '\0') {   // ping
@@ -214,15 +156,16 @@ void handleCommand(const char* cmd) {
   }
   if (cmd[0] == '\0' || cmd[1] != ',') return;  // malformed: ignore
 
+  // Turn the text after the comma into a number.
   int value = atoi(cmd + 2);
   switch (cmd[0]) {
-    case 'S': servoTarget = constrain(value, 0, 180); break;
+    case 'S': break;   // needle command from Java: no servo in this build, ignored
     case 'Z': playByCode(value);                      break;
     default:  break;
   }
 }
 
-/** Collect characters from the XBee until '\n', then run the command. */
+// Collect characters from the XBee until '\n', then run the command.
 void readCommands() {
   while (xbee.available()) {
     char c = xbee.read();
@@ -239,21 +182,23 @@ void readCommands() {
   }
 }
 
-// ============================================================================
 // RFID (Parallax 125 kHz serial reader)
-// ============================================================================
 
-/** True for 0-9 and A-F: the only characters a valid card ID contains. */
+// True for 0-9 and A-F: the only characters a valid card ID contains.
 bool isHexChar(char c) {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
 }
 
-/** A full, valid card ID arrived: report it unless it is a repeat. */
+// A full, valid card ID arrived: report it unless it is a repeat.
 void onCardRead(const char* id) {
+  // The same card read again within 2 seconds is ignored. A different card, or the same one later, is reported.
   bool sameTag   = strcmp(id, lastUid) == 0;
   bool tooRecent = millis() - lastUidTime < SAME_TAG_COOLDOWN_MS;
 
   if (!(sameTag && tooRecent)) {
+    // Local proof that the reader works, with no Java and no Serial Monitor:
+    // a short chirp on every accepted card. Harmless to leave in.
+    tone(PIN_BUZZER, 2200, 120);
     sendLine("T", id);
     playPattern(P_CHIRP, LEN(P_CHIRP));  // instant local "got it" feedback
     strcpy(lastUid, id);
@@ -266,14 +211,16 @@ void onCardRead(const char* id) {
   readerOffUntil = millis() + READER_PAUSE_MS;
 }
 
-/** Called every loop: assembles the reader's 12-byte packets. */
+// Called every loop: assembles the reader's 12-byte packets.
 void pollRfid() {
   // Turn the reader back on after its pause
+  // The reader's pause is over: switch it back on.
   if (readerOffUntil != 0 && (long)(millis() - readerOffUntil) >= 0) {
     readerOffUntil = 0;
     digitalWrite(PIN_RFID_ENABLE, LOW);
   }
 
+  // Read the card bytes as they arrive.
   while (rfidSerial.available()) {
     char c = rfidSerial.read();
     if (c == 0x0A) {                       // start byte: begin a new packet
@@ -295,14 +242,12 @@ void pollRfid() {
   }
 }
 
-// ============================================================================
 // XBee setup (Series 1 / 802.15.4)
 // Every boot, the sketch gives its XBee the game's network settings using
 // AT commands, so no XCTU is needed for the nodes. Nothing is saved to the
 // XBee (no ATWR): the settings are simply applied again at every boot.
-// ============================================================================
 
-/** Waits for the XBee to answer "OK\r". */
+// Waits for the XBee to answer "OK\r".
 bool xbeeWaitOk(unsigned long timeoutMs) {
   unsigned long start = millis();
   char last[3] = {0, 0, 0};
@@ -317,7 +262,7 @@ bool xbeeWaitOk(unsigned long timeoutMs) {
   return false;
 }
 
-/** Sends one AT command such as "ATMY2" and waits for OK. */
+// Sends one AT command such as "ATMY2" and waits for OK.
 bool xbeeCommand(const char* cmd, const char* value) {
   xbee.print(cmd);
   if (value != nullptr) xbee.print(value);
@@ -325,7 +270,7 @@ bool xbeeCommand(const char* cmd, const char* value) {
   return xbeeWaitOk(1000);
 }
 
-/** Channel, network ID, MAC mode + this node's address; everything we send goes to the PC (address 0). */
+// Channel, network ID, MAC mode + this node's address; everything we send goes to the PC (address 0).
 bool configureXBee(const char* myAddress) {
   delay(1100);                          // XBee needs 1 s of silence before "+++"
   while (xbee.available()) xbee.read(); // throw away anything left over
@@ -342,9 +287,7 @@ bool configureXBee(const char* myAddress) {
   return ok;
 }
 
-// ============================================================================
 // Setup and main loop
-// ============================================================================
 
 void setup() {
   pinMode(PIN_BUZZER, OUTPUT);
@@ -354,9 +297,7 @@ void setup() {
   xbee.begin(9600);        // must match the XBee's BD setting (as in Lab 8)
   rfidSerial.begin(2400);  // the Parallax reader's fixed speed (also the Serial Monitor speed)
 
-  needle.attach(PIN_SERVO);
-  needle.write(servoPos);
-
+  // Set up the radio, then say hello to Java with R,CORNUCOPIA.
   bool radioOk = configureXBee(XBEE_MY);
   sendLine("R", NODE_NAME);
   if (radioOk) debugLine(F("XBee setup OK"));
@@ -374,5 +315,4 @@ void loop() {
   readCommands();   // commands from Java (or typed in the Serial Monitor)
   pollRfid();       // card reads
   updateBuzzer();   // advance buzzer pattern
-  updateServo();    // advance needle sweep
 }

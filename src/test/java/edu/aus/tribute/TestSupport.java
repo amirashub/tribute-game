@@ -16,13 +16,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** Fakes that let tests drive the game without hardware, threads or waiting. */
+// Fakes that let tests drive the game without hardware, threads or waiting.
 public final class TestSupport {
 
     private TestSupport() {
     }
 
-    /** A clock the test moves by hand. */
+    // A clock the test moves by hand.
     public static final class FakeTime implements TimeSource {
         private long now = 1_000_000;
 
@@ -40,7 +40,7 @@ public final class TestSupport {
         }
     }
 
-    /** Records every command the game sends. */
+    // Records every command the game sends.
     public static final class RecordingLink implements NodeLink {
         public final List<String> sent = new ArrayList<>();
 
@@ -53,12 +53,12 @@ public final class TestSupport {
             sent.add(target + ":" + line);
         }
 
-        /** True if {@code target} was sent {@code line} at some point. */
+        // True if {@code target} was sent {@code line} at some point.
         public boolean wasSent(NodeId target, String line) {
             return sent.contains(target + ":" + line);
         }
 
-        /** The most recent line sent to {@code target} starting with {@code prefix}. */
+        // The most recent line sent to {@code target} starting with {@code prefix}.
         public String last(NodeId target, String prefix) {
             for (int i = sent.size() - 1; i >= 0; i--) {
                 String s = sent.get(i);
@@ -74,7 +74,7 @@ public final class TestSupport {
         }
     }
 
-    /** Records scheduled events instead of running timers. */
+    // Records scheduled events instead of running timers.
     public static final class RecordingScheduler implements Scheduler {
         public boolean timersStarted;
         public final List<GameEvent> scheduled = new ArrayList<>();
@@ -93,7 +93,7 @@ public final class TestSupport {
         }
     }
 
-    /** Everything a test needs, wired together. */
+    // Everything a test needs, wired together.
     public static final class Harness {
         public final MatchConfig config = MatchConfig.defaults();
         public final FakeTime time = new FakeTime();

@@ -2,7 +2,7 @@ package edu.aus.tribute.ammo;
 
 import java.util.Random;
 
-/** Every amount between min and max is equally likely. */
+// uniformroll ->  Every amount between min and max is equally likely.
 public class UniformRoll implements AmmoRoll {
 
     private final int min;

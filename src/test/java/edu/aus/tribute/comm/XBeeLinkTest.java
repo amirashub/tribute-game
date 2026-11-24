@@ -68,7 +68,7 @@ class XBeeLinkTest {
         return result;
     }
 
-    /** A complete RX 16-bit frame as the coordinator would send it to the PC. */
+    // A complete RX 16-bit frame as the coordinator would send it to the PC.
     private static byte[] rx16(int source, String text) {
         byte[] payload = text.getBytes();
         byte[] data = new byte[5 + payload.length];

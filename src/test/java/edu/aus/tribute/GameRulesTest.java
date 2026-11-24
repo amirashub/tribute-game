@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Game rules, tested without hardware: events in, state and commands out. */
+// Game rules, tested without hardware: events in, state and commands out.
 class GameRulesTest {
 
     private TestSupport.Harness h;
@@ -33,6 +33,17 @@ class GameRulesTest {
         h.send(new TimerEvents.StartMatch());
         p1 = h.game.tribute(NodeId.POD1);
         p2 = h.game.tribute(NodeId.POD2);
+        h.time.advanceSeconds(h.config.graceSeconds() + 1);   // move past the opening no-damage grace period
+    }
+
+    @Test
+    void noPlayerDamageDuringGracePeriod() {
+        TestSupport.Harness g = new TestSupport.Harness();
+        g.send(new TimerEvents.StartMatch());
+        g.send(new ArmbandTagEvent(NodeId.POD1, "GUN01"));
+        g.send(new ShotFiredEvent(NodeId.POD1));
+        g.send(new HitEvent(NodeId.POD2, 1));
+        assertEquals(100, g.game.tribute(NodeId.POD2).hp());
     }
 
     // ---- helpers ----
@@ -126,6 +137,7 @@ class GameRulesTest {
         tapArmband(NodeId.POD1, "BOW01");
         for (int i = 0; i < 5; i++) {
             h.send(new ShotFiredEvent(NodeId.POD1));
+            h.time.advanceMs(h.config.shotCooldownMs() + 100);   // wait out the shot cooldown
         }
         assertEquals(0, p1.ammo());
     }
@@ -160,9 +172,38 @@ class GameRulesTest {
         tapArmband(NodeId.POD2, "AXE01");      // melee still lands
         assertEquals(75, p2.hp());
 
-        h.time.advanceSeconds(61);             // immunity wears off
+        h.time.advanceSeconds(31);             // immunity wears off (30 s)
         shoot(NodeId.POD1, NodeId.POD2);
         assertEquals(60, p2.hp());
+    }
+
+    @Test
+    void caveHoldsOnePersonAtATime() {
+        tapArmband(NodeId.POD1, "AXE01");
+        tapArmband(NodeId.POD2, "KNIFE01");
+        tapStation(NodeId.CAVE, "AXE01");
+        assertTrue(p1.isRangedImmune(h.time.now()));
+
+        tapStation(NodeId.CAVE, "KNIFE01");    // second player is refused
+        assertFalse(p2.isRangedImmune(h.time.now()));
+
+        h.time.advanceSeconds(31);             // first player's shelter ends
+        tapStation(NodeId.CAVE, "KNIFE01");
+        assertTrue(p2.isRangedImmune(h.time.now()));
+    }
+
+    @Test
+    void riverHealIsRandomWithinTheRange() {
+        h.config.set("river.heal.min", 15).set("river.heal.max", 35);
+        tapArmband(NodeId.POD1, "AXE01");
+        tapArmband(NodeId.POD2, "KNIFE01");
+        for (int i = 0; i < 20; i++) {
+            p2.setHp(10);
+            p2.setLastHealAt(Long.MIN_VALUE / 2);
+            tapStation(NodeId.RIVER, "KNIFE01");
+            int healed = p2.hp() - 10;
+            assertTrue(healed >= 15 && healed <= 35, "healed " + healed);
+        }
     }
 
     @Test
@@ -196,6 +237,7 @@ class GameRulesTest {
 
     @Test
     void riverHealsWithCooldownAndCap() {
+        h.config.set("river.heal.min", 25).set("river.heal.max", 25);   // fixed amount for a predictable test
         tapArmband(NodeId.POD1, "AXE01");
         tapArmband(NodeId.POD2, "KNIFE01");
         tapArmband(NodeId.POD2, "AXE01");      // 75

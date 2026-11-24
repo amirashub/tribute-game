@@ -2,9 +2,9 @@ package edu.aus.tribute.ammo;
 
 import java.util.Random;
 
-/**
- * Leans toward small reloads: rolls twice and keeps the lower result,
- * so a big reload feels lucky. Swap it in for UniformRoll to make ammo scarcer.
+/*
+ * foavours small reloads. it rolls twice and keeps the lower number 
+ * so it gives smaller reloads on average, therefore ammo becomes scarcer.
  */
 public class WeightedRoll implements AmmoRoll {
 

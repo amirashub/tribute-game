@@ -24,7 +24,7 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
 
-/**
+/*
  * Pretends to be the hardware. Each button sends exactly the message the real
  * node would send, and each panel shows what Java told that node to display,
  * so the whole game can be played and tested without any boards.
@@ -120,7 +120,7 @@ public class SimulatorWindow extends JFrame {
         }
     }
 
-    /** Shows what Java told a node to do, like the real hardware would. */
+    // Shows what Java told a node to do, like the real hardware would.
     private void onCommand(NodeId node, String line) {
         commandLog.insert(node + " <- " + line + "\n", 0);
         String value = line.length() > 2 ? line.substring(2) : "";
@@ -151,7 +151,7 @@ public class SimulatorWindow extends JFrame {
         }
     }
 
-    /** One simulated armband: an LED, an ammo counter, a trigger and a reader. */
+    // One simulated armband: an LED, an ammo counter, a trigger and a reader.
     @SuppressWarnings("serial")
     private final class ArmbandPanel extends JPanel {
         private final NodeId pod;
@@ -196,7 +196,7 @@ public class SimulatorWindow extends JFrame {
             refreshStatus();
         }
 
-        /** Mirrors the real firmware: dry-fire locally if locked or out of ammo. */
+        // Mirrors the real firmware: dry-fire locally if locked or out of ammo.
         private void fire(NodeId target, boolean hits) {
             if (locked || ammo <= 0) {
                 lastFeedback.setText("Feedback: *click* (dry fire)");

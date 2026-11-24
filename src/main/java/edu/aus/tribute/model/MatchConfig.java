@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
-/**
+/*
  * Every tunable number in the game, loaded from match.properties so the
  * team can rebalance after playtesting without recompiling.
  *
@@ -15,10 +15,14 @@ import java.util.Properties;
  */
 public class MatchConfig {
 
+    // All the settings, loaded from match.properties.
     private final Properties props = new Properties();
 
+    // Read match.properties. If a setting is missing, the default in the methods below is used.
     public static MatchConfig load() {
         MatchConfig config = new MatchConfig();
+        
+        // Look for the file next to the program first, then inside the jar.
         Path local = Path.of("match.properties");
         try {
             if (Files.exists(local)) {
@@ -38,17 +42,20 @@ public class MatchConfig {
         return config;
     }
 
-    /** Defaults only; used by tests. */
+    // Defaults only; used by tests.
+    // A config with only defaults. The tests use this.
     public static MatchConfig defaults() {
         return new MatchConfig();
     }
 
-    /** Overrides one value (tests, or a dashboard setting later). */
+    // Overrides one value (tests, or a dashboard setting later). 
+    // Change one setting in code. The tests use it too.
     public MatchConfig set(String key, Object value) {
         props.setProperty(key, String.valueOf(value));
         return this;
     }
 
+    // Read a number setting. If it is missing or not a number, use the default.
     public int getInt(String key, int defaultValue) {
         String v = props.getProperty(key);
         if (v == null) {
@@ -61,12 +68,14 @@ public class MatchConfig {
         }
     }
 
-    // ---- named settings, with defaults ----
+    //named settings, with defaults
+    // Same as getInt, but for text.
     public String getString(String key, String defaultValue) {
         String v = props.getProperty(key);
         return v == null || v.isBlank() ? defaultValue : v.trim();
     }
 
+    // One method per setting. The number at the end is the default.
     public int startHp()                { return getInt("player.hp", 100); }
     public int matchSeconds()           { return getInt("match.seconds", 600); }
     public int bloodbathSeconds()       { return getInt("match.bloodbath.seconds", 30); }
@@ -76,8 +85,17 @@ public class MatchConfig {
     public int reloadMax()              { return getInt("cornucopia.reload.max", 6); }
     public int maxAmmo()                { return getInt("weapon.ammo.max", 12); }
     public int hitWindowMs()            { return getInt("combat.hit.window.ms", 1500); }
-    public int caveImmunitySeconds()    { return getInt("cave.immunity.seconds", 60); }
-    public int healAmount()             { return getInt("river.heal.amount", 25); }
+    
+    // Shortest gap between two shots from the same player, like laser tag.
+    public int shotCooldownMs()         { return getInt("combat.shot.cooldown.ms", 2000); }
+    
+    // Opening seconds of a match when nobody can be damaged: grab weapons first.
+    public int graceSeconds()           { return getInt("match.grace.seconds", 10); }
+    public int caveImmunitySeconds()    { return getInt("cave.immunity.seconds", 30); }
+    
+    // The River heals a random amount between these two numbers (inclusive). 
+    public int healMin()                { return getInt("river.heal.min", 15); }
+    public int healMax()                { return Math.max(healMin(), getInt("river.heal.max", 35)); }
     public int healCooldownSeconds()    { return getInt("river.heal.cooldown.seconds", 30); }
     public int hazardWarningSeconds()   { return getInt("hazard.warning.seconds", 10); }
     public int hazardMinGapSeconds()    { return getInt("hazard.gap.min.seconds", 90); }
@@ -89,7 +107,8 @@ public class MatchConfig {
     public int pcSoundVolume()          { return getInt("pc.sound.volume", 80); }
     public int lockdownSeconds()        { return getInt("hazard.lockdown.seconds", 60); }
 
-    /** Per-weapon numbers, e.g. weaponStat("gun", "damage", 15). */
+    // Per-weapon numbers, e.g. weaponStat("gun", "damage", 15). 
+    // A setting for one weapon, for example weapon.gun.damage.
     public int weaponStat(String weapon, String stat, int defaultValue) {
         return getInt("weapon." + weapon + "." + stat, defaultValue);
     }

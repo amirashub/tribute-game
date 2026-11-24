@@ -9,3 +9,7 @@ logs/
 
 # Eclipse workspace data (this folder is also the workspace)
 .metadata/
+
+# crash dumps and scratch folders
+hs_err_pid*.log
+_to_delete/

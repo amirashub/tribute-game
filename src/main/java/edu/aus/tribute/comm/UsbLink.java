@@ -7,7 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-/**
+/*
  * Talks to ONE board plugged in by USB (your Uno, or a LilyPad through the
  * FTDI breakout). Used for development before the XBees arrive: the board's
  * messages arrive here exactly as they would over the radio.
@@ -26,7 +26,7 @@ public class UsbLink implements NodeLink {
     private volatile boolean running;
     private volatile LineReceiver receiver;
 
-    /**
+    /*
      * @param portName e.g. "/dev/cu.usbserial-A10K1Q" on a Mac, "COM4" on Windows
      * @param node     which node this board is (its messages are tagged with it)
      */
@@ -40,7 +40,7 @@ public class UsbLink implements NodeLink {
         this.baudRate = baudRate;
     }
 
-    /** Prints every serial port on this computer; handy for finding the right name. */
+    // Prints every serial port on this computer; handy for finding the right name.
     public static void listPorts() {
         SerialPort[] ports = SerialPort.getCommPorts();
         if (ports.length == 0) {
@@ -77,7 +77,7 @@ public class UsbLink implements NodeLink {
         }
     }
 
-    /** Reads bytes, splits them into lines, hands each line to the receiver. */
+    // Reads bytes, splits them into lines, hands each line to the receiver.
     private void readLoop() {
         StringBuilder line = new StringBuilder();
         try (InputStream in = port.getInputStream()) {
