@@ -1,4 +1,4 @@
-# Tribute — COE 421L game controller
+# Tribute: COE 421L game
 
 Java controller for **Tribute**, a one-room Hunger Games-style arena game:
 LilyPad armbands, IR and RFID-tagged weapon props, RFID stations, and a ZigBee
